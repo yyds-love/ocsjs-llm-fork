@@ -137,23 +137,14 @@ export async function defaultAnswerWrapperHandler(
 				if (typeof responseHandler !== 'function') {
 					throw new Error('handler 响应处理器必须返回一个函数');
 				}
+				assertNotHtmlPayload(responseData);
 				const info = responseHandler(responseData);
 				if (info && Array.isArray(info)) {
 					/** 如果返回一个二维数组 */
 					if (info.every((item: any) => Array.isArray(item))) {
-						results = results.concat(
-							info.map((item: any) => ({
-								question: item[0],
-								answer: item[1],
-								extra_data: item[2] || {}
-							}))
-						);
+						results = results.concat(info.map(createResult));
 					} else {
-						results.push({
-							question: info[0],
-							answer: info[1],
-							extra_data: info[2] || {}
-						});
+						results.push(createResult(info));
 					}
 				}
 
@@ -200,4 +191,35 @@ export async function defaultAnswerWrapperHandler(
 	}
 
 	return searchInfos;
+}
+
+function createResult(item: any): Result {
+	assertNotHtmlPayload(item[1]);
+	return {
+		question: item[0],
+		answer: item[1],
+		extra_data: item[2] || {}
+	};
+}
+
+function assertNotHtmlPayload(value: any) {
+	const text = stringifyPayload(value);
+	if (text && isHtmlPayload(text)) {
+		throw new Error('题库返回疑似网页内容，请检查题库接口地址或 handler 配置。');
+	}
+}
+
+function stringifyPayload(value: any) {
+	if (typeof value === 'string') {
+		return value;
+	}
+	try {
+		return JSON.stringify(value);
+	} catch {
+		return '';
+	}
+}
+
+function isHtmlPayload(text: string) {
+	return /<\s*(?:!doctype|html|head|body|script|title|meta|link)\b/i.test(text) || /\/static\/js\//i.test(text);
 }

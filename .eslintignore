@@ -1,4 +1,5 @@
 node_modules
+llm-client
 dist
 lib
 package-lock.json

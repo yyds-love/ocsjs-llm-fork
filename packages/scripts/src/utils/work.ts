@@ -197,7 +197,7 @@ export function optimizationElementWithImage(root: HTMLElement, clone_node: bool
 		}
 
 		const src = document.createElement('span');
-		src.innerText = img.src;
+		src.innerText = ` ${img.src} `;
 		// 隐藏图片，但不影响 innerText 的获取
 		src.style.fontSize = '0px';
 		img.after(src);
@@ -210,7 +210,7 @@ export function optimizationElementWithImage(root: HTMLElement, clone_node: bool
  */
 export function createUnVisibleTextOfImage(img: HTMLImageElement) {
 	const src = document.createElement('span');
-	src.innerText = img.src;
+	src.innerText = ` ${img.src} `;
 	// 隐藏图片，但不影响 innerText 的获取
 	src.style.fontSize = '0px';
 	img.after(src);

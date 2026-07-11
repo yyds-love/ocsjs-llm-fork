@@ -836,10 +836,7 @@ function workOrExam(
 						return defaultAnswerWrapperHandler(answererWrappers, {
 							type: (typeInput ? getQuestionType(parseInt(typeInput.value)) : undefined) || 'unknown',
 							title,
-							options:
-								ctx.type === 'completion'
-									? ''
-									: ctx.elements.options.map((o) => optimizationElementWithImage(o, true).innerText).join('\n')
+							options: createAnswerWrapperOptions(ctx)
 						});
 					});
 				} else {
@@ -918,11 +915,11 @@ function workOrExam(
 			}
 			// 完形填空
 			else if (type && type === 'fill') {
-				return readerAndFillHandle(searchInfos, elements.filling);
+				return readerAndFillHandle(searchInfos, elements.filling, elements.options);
 			}
 			// 阅读理解
 			else if (type && type === 'reader') {
-				return readerAndFillHandle(searchInfos, elements.reading);
+				return readerAndFillHandle(searchInfos, elements.reading, elements.options);
 			}
 
 			return { finish: false };
@@ -1898,10 +1895,7 @@ const JobRunner = {
 						return defaultAnswerWrapperHandler(answererWrappers, {
 							type: (typeInput ? getQuestionType(parseInt(typeInput.value)) : undefined) || 'unknown',
 							title,
-							options:
-								ctx.type === 'completion'
-									? ''
-									: ctx.elements.options.map((o) => optimizationElementWithImage(o, true).innerText).join('\n')
+							options: createAnswerWrapperOptions(ctx)
 						});
 					});
 				} else {
@@ -1982,6 +1976,10 @@ const JobRunner = {
 					}
 
 					return { finish: false };
+				}
+				// 章节测验中的完形填空 / 阅读理解
+				else if (type && (type === 'fill' || type === 'reader')) {
+					return readerAndFillHandle(searchInfos, [], elements.options);
 				}
 
 				return { finish: false };
@@ -2192,8 +2190,21 @@ function getQuestionType(
 		: undefined;
 }
 
+function createAnswerWrapperOptions(ctx: any) {
+	if (ctx.type === 'completion') {
+		return ctx.elements.options.map((_: HTMLElement, index: number) => `第${index + 1}空`).join('\n');
+	}
+	return ctx.elements.options
+		.map((option: HTMLElement) => optimizationElementWithImage(option, true).innerText)
+		.join('\n');
+}
+
 /** 阅读理解和完形填空的共同处理器 */
-async function readerAndFillHandle(searchInfos: SearchInformation[], list: HTMLElement[]) {
+async function readerAndFillHandle(
+	searchInfos: SearchInformation[],
+	list: HTMLElement[],
+	optionElements: HTMLElement[] = []
+) {
 	for (const answers of searchInfos.map((info) => info.results.map((res) => res.answer))) {
 		let ans = answers;
 
@@ -2201,21 +2212,120 @@ async function readerAndFillHandle(searchInfos: SearchInformation[], list: HTMLE
 			ans = splitAnswer(ans[0]);
 		}
 
-		if (ans.filter(Boolean).length !== 0 && list.length !== 0) {
+		ans = ans.map((item) => String(item || '').trim()).filter(Boolean);
+		if (ans.length !== 0) {
+			const clicked = new Set<number>();
+
 			for (let index = 0; index < ans.length; index++) {
 				const item = list[index];
 				if (item) {
 					/** 获取每个小题中的准确答案选项 并点击 */
-					$el(`span.saveSingleSelect[data="${ans[index]}"]`, item)?.click();
+					const target = $el<HTMLElement>(`span.saveSingleSelect[data="${ans[index]}"]`, item);
+					if (target) {
+						clickReaderOptionTarget(target);
+						clicked.add(index);
+						await $.sleep(200);
+					}
+				}
+			}
+
+			const optionGroups = groupReaderOptions(optionElements);
+			for (let index = 0; index < ans.length; index++) {
+				if (clicked.has(index)) continue;
+				const target = resolveReaderOption(ans[index], optionGroups[index]);
+				if (target) {
+					clickReaderOptionTarget(target);
+					clicked.add(index);
 					await $.sleep(200);
 				}
 			}
 
-			return { finish: true };
+			const expected = Math.min(ans.length, list.length || optionGroups.length || ans.length);
+			if (clicked.size > 0 && clicked.size >= expected) {
+				return { finish: true };
+			}
 		}
 	}
 
 	return { finish: false };
+}
+
+function groupReaderOptions(options: HTMLElement[]) {
+	const chunked: HTMLElement[][] = [];
+	for (let index = 0; index < options.length; index += 4) {
+		chunked.push(options.slice(index, index + 4));
+	}
+
+	const labels = options.map((option) => getChoiceLetter(option.innerText || option.textContent || ''));
+	const hasReliableLabels =
+		labels.length > 0 && labels.every((label, index) => label === String.fromCharCode(65 + (index % 4)));
+	if (!hasReliableLabels) return chunked;
+
+	const groups: HTMLElement[][] = [];
+	let current: HTMLElement[] = [];
+
+	for (const option of options) {
+		const label = getChoiceLetter(option.innerText || option.textContent || '');
+		if (label === 'A' && current.length > 0) {
+			groups.push(current);
+			current = [];
+		}
+		current.push(option);
+	}
+	if (current.length > 0) groups.push(current);
+
+	return groups;
+}
+
+function resolveReaderOption(answer: string, group: HTMLElement[] = []) {
+	if (!group.length) return undefined;
+
+	const letter = getChoiceLetter(answer);
+	const letterIndex = letter ? letter.charCodeAt(0) - 65 : -1;
+	if (letterIndex >= 0 && group[letterIndex]) {
+		return $el<HTMLElement>(`span.saveSingleSelect[data="${letter}"]`, group[letterIndex]) || group[letterIndex];
+	}
+
+	const normalizedAnswer = normalizeReaderOptionText(answer);
+	const matched = group.find(
+		(option) => normalizeReaderOptionText(option.innerText || option.textContent || '') === normalizedAnswer
+	);
+	return matched || undefined;
+}
+
+function clickReaderOptionTarget(target: HTMLElement) {
+	const candidates = [
+		target,
+		target.querySelector<HTMLElement>('input[type="radio"],input[type="checkbox"],span.saveSingleSelect,a,label'),
+		target.closest<HTMLElement>('label'),
+		target.closest<HTMLElement>('li'),
+		target.parentElement,
+		target.parentElement?.querySelector<HTMLElement>(
+			'input[type="radio"],input[type="checkbox"],span.saveSingleSelect,a,label'
+		)
+	].filter(Boolean) as HTMLElement[];
+
+	for (const el of [...new Set(candidates)]) {
+		el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+		el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+		el.click();
+		el.dispatchEvent(new Event('change', { bubbles: true }));
+	}
+}
+
+function getChoiceLetter(value: string) {
+	const match = String(value || '')
+		.trim()
+		.match(/^[\s（(【[]*([A-D])(?:[\s）).、:：】\]-]|$)/i);
+	return match ? match[1].toUpperCase() : '';
+}
+
+function normalizeReaderOptionText(value: string) {
+	return String(value || '')
+		.trim()
+		.replace(/^[A-D][.、:：)）\-\s]+/i, '')
+		.replace(/\s+/g, '')
+		.toLowerCase();
 }
 
 function hasFaceRecognition() {

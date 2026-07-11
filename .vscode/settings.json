@@ -30,6 +30,9 @@
 		"source.fixAll.eslint": "explicit"
 	},
 	"editor.defaultFormatter": "esbenp.prettier-vscode",
+	"files.encoding": "utf8",
+	"files.autoGuessEncoding": false,
+	"terminal.integrated.defaultProfile.windows": "PowerShell",
 	/** 样式自动生成 */
 	"less.compile": {
 		"compress": false,
