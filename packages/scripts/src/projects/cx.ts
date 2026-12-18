@@ -30,6 +30,13 @@ import Typr from 'typr.js';
 import { $console, BackgroundProject } from './background';
 import { CommonWorkOptions, playMedia } from '../utils';
 import { waitForElement, waitForMedia } from '../utils/study';
+import {
+	hasQuestionContent,
+	isCxOptionSelected,
+	questionCacheIdentity,
+	questionImageUrls,
+	stripQuestionMetadata
+} from '../utils/cx-reliability';
 
 // @ts-ignore
 let top: Window = globalThis.top;
@@ -767,17 +774,10 @@ function workOrExam(
 		// 是否为多个小题的题目
 		const is_multiple_question = titles.length > 1;
 		const optimizationTitle = titles
-			.map((el, i) => {
+			.map((el) => {
 				if (el) {
-					const titleCloneEl = el.cloneNode(true) as HTMLElement;
-					const childNodes = titleCloneEl.childNodes;
-					// 一般多小题题目只有第一个 title 存在题型文本
-					if (i === 0) {
-						// 删除序号
-						childNodes[0]?.remove();
-						// 删除题型
-						childNodes[0]?.remove();
-					}
+					const titleCloneEl = stripQuestionMetadata(el);
+					if (!hasQuestionContent(titleCloneEl)) return '';
 					// 显示图片链接在题目中
 					return optimizationElementWithImage(titleCloneEl, true).innerText;
 				}
@@ -812,7 +812,7 @@ function workOrExam(
 								'.line_wid_half.fl,.line_wid_half.fr'
 						  ].join(','),
 					root
-				).filter((e) => !!e.textContent?.trim()),
+				).filter((e) => hasQuestionContent(e)),
 			options: '.answerBg .answer_p, .textDIV, .eidtDiv',
 			type: type === 'exam' ? 'input[name^="type"]' : 'input[id^="answertype"]',
 			lineAnswerInput: '.line_answer input[name^=answer]',
@@ -831,14 +831,20 @@ function workOrExam(
 				const title = workOrExamQuestionTitleTransform(elements.title);
 				if (title) {
 					const typeInput = elements.type[0] as HTMLInputElement;
-					return CommonProject.scripts.apps.methods.searchAnswerInCaches(title, async () => {
-						await $.sleep((period ?? 3) * 1000);
-						return defaultAnswerWrapperHandler(answererWrappers, {
-							type: (typeInput ? getQuestionType(parseInt(typeInput.value)) : undefined) || 'unknown',
-							title,
-							options: createAnswerWrapperOptions(ctx)
-						});
-					});
+					const questionType = (typeInput ? getQuestionType(parseInt(typeInput.value)) : undefined) || 'unknown';
+					const identity = createCxQuestionCacheIdentity(title, ctx, questionType);
+					return CommonProject.scripts.apps.methods.searchAnswerInCaches(
+						title,
+						async () => {
+							await $.sleep((period ?? 3) * 1000);
+							return defaultAnswerWrapperHandler(answererWrappers, {
+								type: questionType,
+								title,
+								options: createAnswerWrapperOptions(ctx)
+							});
+						},
+						identity
+					);
 				} else {
 					throw new Error('题目为空，请查看题目是否为空，或者忽略此题');
 				}
@@ -864,7 +870,7 @@ function workOrExam(
 					async (type, answer, option) => {
 						// 如果存在已经选择的选项
 						if (type === 'judgement' || type === 'single' || type === 'multiple') {
-							if (option?.parentElement && $$el('[class*="check_answer"]', option.parentElement).length === 0) {
+							if (option && !isCxOptionSelected(option)) {
 								option.click();
 								await $.sleep(500);
 							}
@@ -933,9 +939,11 @@ function workOrExam(
 					await CommonProject.scripts.workResults.methods.appendResults(
 						simplifyWorkResult(res, workOrExamQuestionTitleTransform)
 					);
-					CommonProject.scripts.apps.methods.addQuestionCacheFromWorkResult(
-						simplifyWorkResult([current], workOrExamQuestionTitleTransform)
-					);
+					const simplified = simplifyWorkResult([current], workOrExamQuestionTitleTransform);
+					const questionType = getCxQuestionType(current.ctx);
+					CommonProject.scripts.apps.methods.addQuestionCacheFromWorkResult(simplified, [
+						createCxQuestionCacheIdentity(simplified[0]?.question || '', current.ctx, questionType)
+					]);
 				}
 				return;
 			}
@@ -943,9 +951,11 @@ function workOrExam(
 			CommonProject.scripts.workResults.methods.setResults(simplifyWorkResult(res, workOrExamQuestionTitleTransform));
 			CommonProject.scripts.workResults.methods.updateWorkStateByResults(res);
 			if (current.result?.finish) {
-				CommonProject.scripts.apps.methods.addQuestionCacheFromWorkResult(
-					simplifyWorkResult([current], workOrExamQuestionTitleTransform)
-				);
+				const simplified = simplifyWorkResult([current], workOrExamQuestionTitleTransform);
+				const questionType = getCxQuestionType(current.ctx);
+				CommonProject.scripts.apps.methods.addQuestionCacheFromWorkResult(simplified, [
+					createCxQuestionCacheIdentity(simplified[0]?.question || '', current.ctx, questionType)
+				]);
 			}
 		}
 	});
@@ -1843,7 +1853,13 @@ const JobRunner = {
 
 		const chapterTestTaskQuestionTitleTransform = (titles: (HTMLElement | undefined)[]) => {
 			const removed = removeRedundantWords(
-				titles.map((t) => (t ? optimizationElementWithImage(t, true).innerText : '')).join(','),
+				titles
+					.map((title) => {
+						if (!title) return '';
+						const cleanedTitle = stripQuestionMetadata(title);
+						return hasQuestionContent(cleanedTitle) ? optimizationElementWithImage(cleanedTitle, true).innerText : '';
+					})
+					.join(','),
 				redundanceWordsText.split('\n')
 			);
 
@@ -1889,15 +1905,21 @@ const JobRunner = {
 				const title = chapterTestTaskQuestionTitleTransform(elements.title);
 				if (title) {
 					const typeInput = elements.type[0] as HTMLInputElement;
+					const questionType = (typeInput ? getQuestionType(parseInt(typeInput.value)) : undefined) || 'unknown';
+					const identity = createCxQuestionCacheIdentity(title, ctx, questionType);
 
-					return CommonProject.scripts.apps.methods.searchAnswerInCaches(title, async () => {
-						await $.sleep((period ?? 3) * 1000);
-						return defaultAnswerWrapperHandler(answererWrappers, {
-							type: (typeInput ? getQuestionType(parseInt(typeInput.value)) : undefined) || 'unknown',
-							title,
-							options: createAnswerWrapperOptions(ctx)
-						});
-					});
+					return CommonProject.scripts.apps.methods.searchAnswerInCaches(
+						title,
+						async () => {
+							await $.sleep((period ?? 3) * 1000);
+							return defaultAnswerWrapperHandler(answererWrappers, {
+								type: questionType,
+								title,
+								options: createAnswerWrapperOptions(ctx)
+							});
+						},
+						identity
+					);
 				} else {
 					throw new Error('题目为空，请查看题目是否为空，或者忽略此题');
 				}
@@ -1914,11 +1936,7 @@ const JobRunner = {
 					const handler: DefaultWork<any>['handler'] = (type, answer, option, ctx) => {
 						if (type === 'judgement' || type === 'single' || type === 'multiple') {
 							// 检查是否已经选择
-							const checked =
-								option?.parentElement?.querySelector('label input')?.getAttribute('checked') === 'checked' ||
-								// 适配2023/9月最新版本
-								option?.parentElement?.getAttribute('aria-checked') === 'true';
-							if (checked) {
+							if (isCxOptionSelected(option)) {
 								// 跳过
 							} else {
 								option?.click();
@@ -1992,9 +2010,11 @@ const JobRunner = {
 				);
 
 				if (curr.result?.finish) {
-					CommonProject.scripts.apps.methods.addQuestionCacheFromWorkResult(
-						simplifyWorkResult([curr], chapterTestTaskQuestionTitleTransform)
-					);
+					const simplified = simplifyWorkResult([curr], chapterTestTaskQuestionTitleTransform);
+					const questionType = getCxQuestionType(curr.ctx);
+					CommonProject.scripts.apps.methods.addQuestionCacheFromWorkResult(simplified, [
+						createCxQuestionCacheIdentity(simplified[0]?.question || '', curr.ctx, questionType)
+					]);
 				}
 				CommonProject.scripts.workResults.methods.updateWorkStateByResults(res);
 
@@ -2197,6 +2217,24 @@ function createAnswerWrapperOptions(ctx: any) {
 	return ctx.elements.options
 		.map((option: HTMLElement) => optimizationElementWithImage(option, true).innerText)
 		.join('\n');
+}
+
+function getCxQuestionType(ctx: any): string {
+	const typeInput = ctx?.elements?.type?.[0] as HTMLInputElement | undefined;
+	return (typeInput ? getQuestionType(parseInt(typeInput.value)) : undefined) || 'unknown';
+}
+
+function createCxQuestionCacheIdentity(title: string, ctx: any, type: string): string {
+	if (!ctx) {
+		return questionCacheIdentity(title, { type, options: '', imageUrls: [] });
+	}
+	const titleElements = (ctx?.elements?.title || []) as (HTMLElement | undefined)[];
+	const optionElements = (ctx?.elements?.options || []) as (HTMLElement | undefined)[];
+	return questionCacheIdentity(title, {
+		type,
+		options: createAnswerWrapperOptions(ctx),
+		imageUrls: questionImageUrls([...titleElements, ...optionElements])
+	});
 }
 
 /** 阅读理解和完形填空的共同处理器 */

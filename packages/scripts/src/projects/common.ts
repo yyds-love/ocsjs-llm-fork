@@ -76,7 +76,7 @@ const state = {
 /**
  * 题库缓存类型
  */
-type QuestionCache = { title: string; answer: string; from: string; homepage: string; ai?: boolean };
+type QuestionCache = { title: string; answer: string; from: string; homepage: string; ai?: boolean; identity?: string };
 
 export const CommonProject = Project.create({
 	name: '通用',
@@ -1392,7 +1392,11 @@ export const CommonProject = Project.create({
 						const questionCaches: QuestionCache[] = this.cfg.localQuestionCaches;
 						for (const item of questionCacheItems) {
 							// 去重
-							if (questionCaches.find((c) => c.title === item.title && c.answer === item.answer) === undefined) {
+							if (
+								questionCaches.find(
+									(c) => c.identity === item.identity && c.title === item.title && c.answer === item.answer
+								) === undefined
+							) {
 								questionCaches.unshift(item);
 							}
 						}
@@ -1401,10 +1405,10 @@ export const CommonProject = Project.create({
 						questionCaches.splice(200);
 						this.cfg.localQuestionCaches = questionCaches;
 					},
-					addQuestionCacheFromWorkResult(swr: SimplifyWorkResult[]) {
+					addQuestionCacheFromWorkResult(swr: SimplifyWorkResult[], identities: (string | undefined)[] = []) {
 						CommonProject.scripts.apps.methods.addQuestionCache(
 							...swr
-								.map((r) =>
+								.map((r, index) =>
 									r.searchInfos
 										.map((i) =>
 											i.results
@@ -1413,7 +1417,8 @@ export const CommonProject = Project.create({
 													title: r.question,
 													answer: res[1],
 													from: i.name.replace(/【题库缓存】/g, ''),
-													homepage: i.homepage || ''
+													homepage: i.homepage || '',
+													identity: identities[index]
 												}))
 												.flat()
 										)
@@ -1429,7 +1434,8 @@ export const CommonProject = Project.create({
 					 */
 					searchAnswerInCaches: async (
 						title: string,
-						whenSearchEmpty: () => SearchInformation[] | Promise<SearchInformation[]>
+						whenSearchEmpty: () => SearchInformation[] | Promise<SearchInformation[]>,
+						identity?: string
 					): Promise<SearchInformation[]> => {
 						if (CommonProject.scripts.settings.cfg.enableQuestionCaches === false) {
 							return await whenSearchEmpty();
@@ -1438,7 +1444,10 @@ export const CommonProject = Project.create({
 						let results: SearchInformation[] = [];
 						const caches = this.cfg.localQuestionCaches;
 						for (const cache of caches) {
-							if (cache.title.trim() === title.trim()) {
+							const matches = identity
+								? cache.identity === identity
+								: cache.identity === undefined && cache.title.trim() === title.trim();
+							if (matches) {
 								results.push({
 									name: cache.from,
 									homepage: cache.homepage,
